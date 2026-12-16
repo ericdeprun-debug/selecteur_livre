@@ -1,0 +1,8 @@
+{
+  "name": "selecteur-livres",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sélecteur de livres (PWA) + API de prix en librairie",
+  "scripts": { "dev": "vercel dev" },
+  "engines": { "node": ">=18" }
+}
