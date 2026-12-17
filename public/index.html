@@ -121,21 +121,43 @@ function fmtDate(s){
  if(p.length===2)return new Date(+p[0],p[1]-1,1).toLocaleDateString('fr-FR',{month:'long',year:'numeric'});
  return s;
 }
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const MEM=new Map();
+async function getJSON(url){
+ if(MEM.has(url))return MEM.get(url);
+ for(let t=0;t<3;t++){
+  const r=await fetch(url);
+  if(r.ok){const j=await r.json();MEM.set(url,j);return j}
+  if(r.status===429&&t<2){await sleep(1500*(t+1));continue}
+  const e=new Error('HTTP '+r.status);e.status=r.status;throw e;
+ }
+}
+let useProxy=location.protocol.startsWith('http');
 async function gb(q,start,lang,order){
+ if(useProxy){
+  try{return (await getJSON('api/books?'+new URLSearchParams({q,start,lang,order}))).items||[]}
+  catch(e){if(!e.status||e.status===404)useProxy=false}
+ }
  const u='https://www.googleapis.com/books/v1/volumes?q='+encodeURIComponent(q)+'&orderBy='+order+'&printType=books&maxResults=40&country=FR&startIndex='+start+(lang!=='all'?'&langRestrict='+lang:'');
- const r=await fetch(u);
- if(!r.ok)throw new Error(r.status===429?'Trop de requêtes envoyées à Google Books. Réessayez dans une minute.':'Google Books ne répond pas (erreur '+r.status+').');
- return (await r.json()).items||[];
+ return (await getJSON(u)).items||[];
+}
+async function pool(fns,n){
+ const out=[];let i=0,fail=0,last=null;
+ await Promise.all(Array.from({length:n},async()=>{
+  while(i<fns.length){const f=fns[i++];try{out.push(...await f())}catch(e){fail++;last=e}}
+ }));
+ if(fail===fns.length)throw last;
+ return {out,fail};
 }
 async function search(){
  if(!sel.size){status('Choisissez au moins un genre.',true);return}
  const days=+$('#age').value,lang=$('#lang').value;
  const queries=GENRES.filter(g=>sel.has(g.id)).flatMap(g=>g.q.map(q=>({q,g:g.label})));
  const jobs=[];
- queries.forEach(o=>[0,40,80].forEach(s=>jobs.push(gb(o.q,s,lang,days?'newest':'relevance').then(items=>items.map(i=>({i,g:o.g}))))));
+ queries.forEach(o=>[0,40].forEach(s=>jobs.push(()=>gb(o.q,s,lang,days?'newest':'relevance').then(items=>items.map(i=>({i,g:o.g}))))));
  $('#go').disabled=true;$('#grid').innerHTML='';status('Recherche en cours…');
  try{
-  const res=(await Promise.all(jobs)).flat();
+  const {out:res,fail}=await pool(jobs,2);
   const now=new Date(),cut=new Date(now-days*864e5),seen=new Map();
   for(const {i,g} of res){
    const v=i.volumeInfo||{};if(!v.title)continue;
@@ -147,7 +169,8 @@ async function search(){
    seen.set(key,{id:i.id,v,d:d||new Date(0),isbn,sale:i.saleInfo||{},genres:new Set([g])});
   }
   books=[...seen.values()];render();
- }catch(e){status(e.message.includes('fetch')?'Connexion impossible. Vérifiez votre réseau.':e.message,true)}
+  if(fail)$('#status').textContent+=' — résultats partiels, Google Books a limité certaines requêtes.';
+ }catch(e){status(e.status===429?'Google Books limite les requêtes pour le moment. Réessayez dans une minute.':(e.status?'Google Books ne répond pas (erreur '+e.status+').':'Connexion impossible. Vérifiez votre réseau.'),true)}
  finally{$('#go').disabled=false}
 }
 function status(t,err){const s=$('#status');s.textContent=t;s.className=err?'err':''}
